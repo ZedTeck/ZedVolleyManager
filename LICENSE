@@ -1,0 +1,18 @@
+ZedVolleyManager — Licence GNU General Public License v3.0 (GPL-3.0-or-later)
+
+Copyright (C) 2026 ZedVolleyManager contributors
+
+Ce programme est un logiciel libre : vous pouvez le redistribuer et/ou le
+modifier selon les termes de la licence GNU General Public License publiée par
+la Free Software Foundation, version 3 de la licence ou (selon votre choix)
+toute version ultérieure (SPDX: GPL-3.0-or-later).
+
+Ce programme est distribué dans l'espoir qu'il sera utile, mais SANS AUCUNE
+GARANTIE, y compris sans garantie implicite de COMMERCIALISATION ou
+d'ADÉQUATION À UN USAGE PARTICULIER.
+
+Pour le texte intégral officiel de la licence GNU GPLv3, consultez :
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+Commande pour récupérer localement le texte intégral officiel :
+  curl -sSL https://www.gnu.org/licenses/gpl-3.0.txt -o LICENSE

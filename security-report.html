@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZedVolleyManager — Rapport d'analyse de cybersécurité</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #06090e;
+      --card: #0b111a;
+      --border: #1e2f42;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #22d3ee;
+      --success: #22c55e;
+      --success-bg: rgba(34, 197, 94, 0.14);
+      --amber: #fb923c;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      line-height: 1.55;
+      padding: 24px 16px 48px;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -0.02em; }
+    h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    h3 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 10px; }
+    .subtitle { color: var(--muted); font-size: 0.94rem; margin: 0; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.25rem; font-weight: 900; margin-top: 4px; }
+    .kpi-sub { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+    section.panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 22px;
+    }
+    .fingerprint-box {
+      background: var(--card);
+      border: 1px solid var(--primary);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      word-break: break-all;
+      font-size: 0.88rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .badge-ok { background: var(--success-bg); color: var(--success); border: 1px solid var(--success); }
+    .badge-warn { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .callout {
+      background: var(--card);
+      border-left: 4px solid var(--amber);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 0.9rem;
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+      padding-top: 8px;
+    }
+    @media print {
+      body { background: #fff; color: #000; padding: 0; }
+      header, .kpi, section.panel, .fingerprint-box, .callout {
+        background: #fff !important;
+        color: #000 !important;
+        border-color: #bbb !important;
+        page-break-inside: avoid;
+      }
+      .actions { display: none !important; }
+      th, td { border-color: #ccc !important; color: #000 !important; }
+      .badge-ok, .badge-warn { border-color: #666 !important; color: #000 !important; background: #eee !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>🛡️ ZedVolleyManager — Rapport de cybersécurité</h1>
+        <p class="subtitle">Analyse de sécurité, protection des données et contrôle d'intégrité à destination des arbitres — Version schéma v5 • Décembre 2026</p>
+      </div>
+      <div class="actions">
+        <a class="btn" href="./index.html">↩ Retour à ZedVolleyManager</a>
+        <button class="btn btn-primary" onclick="window.print()">Imprimer / PDF</button>
+      </div>
+    </header>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">Architecture</div>
+        <div class="kpi-value">1 fichier HTML</div>
+        <div class="kpi-sub">Aucun serveur backend ni base de données</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Empreinte officielle</div>
+        <div class="kpi-value">868F-A216-4919</div>
+        <div class="kpi-sub">Vérifiée avant toute synchro WebRTC</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Vie privée / RGPD</div>
+        <div class="kpi-value">Local uniquement</div>
+        <div class="kpi-sub">0 cookie, 0 traceur, 0 compte requis</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Transport synchro</div>
+        <div class="kpi-value">WebRTC chiffré</div>
+        <div class="kpi-sub">DTLS/SRTP de bout en bout entre pairs</div>
+      </div>
+    </div>
+
+    <section class="panel">
+      <h2>1. Résumé exécutif</h2>
+      <p>
+        <strong>ZedVolleyManager</strong> est une application web statique exécutée intégralement dans le navigateur de l'arbitre
+        (Mac, tablette ou smartphone). Par conception, sa surface d'attaque est très réduite : elle ne stocke aucune donnée
+        sur un serveur distant, n'utilise ni authentification ni base de données centrale, et ne collecte aucune donnée
+        technique ou publicitaire.
+      </p>
+      <p>
+        Afin de garantir la fiabilité de l'arbitrage lors de la synchronisation multi-appareils par QR code et lors de
+        l'import de listes de joueurs, des contrôles d'intégrité, de validation de schéma et de verrouillage de la feuille
+        de match ont été intégrés directement dans l'application.
+      </p>
+    </section>
+
+    <section class="panel">
+      <h2>2. Empreinte d'intégrité de la version (SHA-256)</h2>
+      <p>
+        Avant d'accepter un échange entre deux navigateurs, chaque page calcule automatiquement une empreinte
+        cryptographique <strong>SHA-256</strong> de son code (styles, logique métier et version du schéma d'échange
+        <code>schema:5</code>). Si les empreintes diffèrent d'un seul caractère, la synchronisation est
+        <strong>immédiatement refusée</strong> et la connexion est fermée.
+      </p>
+      <div class="fingerprint-box">
+        <div><strong>Empreinte courte affichée dans l'app :</strong> 868F-A216-4919</div>
+        <div style="margin-top:6px;"><strong>SHA-256 complet :</strong> 868fa216491984046d0a7ca71fd3390f87e5e9591d2c040e8470f7094e43a9db</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>3. Matrice d'analyse des risques et mesures de protection</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Domaine</th>
+              <th>Risque identifié</th>
+              <th>Protection en place dans ZedVolleyManager</th>
+              <th>Statut</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Intégrité des échanges</strong></td>
+              <td>Deux arbitres utilisent des versions différentes ou modifiées de la page HTML, causant une corruption de score/rotations.</td>
+              <td>Vérification stricte du checksum <code>SHA-256</code> et de <code>schemaVersion</code> sur chaque message (<code>HELLO</code>, <code>STATE_SYNC</code>, <code>TAKEOVER_GRANTED</code>). Refus et fermeture automatique en cas d'écart.</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Injection XSS</strong></td>
+              <td>Injection de code JavaScript via un nom d'équipe, un nom de joueur ou un fichier JSON malveillant.</td>
+              <td>Échappement HTML systématique (<code>escapeHtml()</code>) avant tout rendu DOM ; suppression des caractères de contrôle et limitation stricte des longueurs de texte (40 car. pour les noms).</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Import JSON</strong></td>
+              <td>Chargement d'un fichier corrompu, surdimensionné ou contenant des propriétés inattendues (pollution de prototype).</td>
+              <td>Taille maximale limitée à <strong>256 Ko</strong>, vérification de structure stricte (<code>sanitizeRosterPayload</code>), liste blanche des champs, numéros de maillot filtrés (<code>0–99</code>), couleurs hexadécimales validées (<code>#RRGGBB</code>), max 20 remplaçants et 2 libéros.</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Modification accidentelle</strong></td>
+              <td>Altération involontaire de la feuille de position en plein match ou conflit entre deux arbitres.</td>
+              <td>Verrouillage automatique en <strong>lecture seule</strong> de la feuille dès le démarrage du match (avec action volontaire et confirmée « Stopper le match » pour déverrouiller). Mode <strong>Esclave lecture seule</strong> avec reprise de main explicite.</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Confidentialité réseau</strong></td>
+              <td>Interception des scores ou des feuilles de match en transit entre deux appareils.</td>
+              <td>Les échanges temps réel passent par un canal <strong>WebRTC chiffré</strong> (DTLS/SRTP). Le serveur de signalisation public (PeerJS) ne sert qu'à établir la mise en relation initiale et ne stocke ni les scores ni les feuilles.</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Persistance &amp; RGPD</strong></td>
+              <td>Conservation excessive ou fuite de données personnelles des joueurs.</td>
+              <td>Seuls les numéros de maillot sont obligatoires (noms facultatifs). Toutes les données restent exclusivement dans le <code>localStorage</code> de l'appareil et peuvent être effacées via « Nouveau match ».</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
+              <td><strong>Dépendances CDN externes</strong></td>
+              <td>Indisponibilité ou compromission théorique des scripts tiers chargés pour WebRTC / QR code (<code>PeerJS</code>, <code>QRCode.js</code>, <code>html5-qrcode</code>).</td>
+              <td>Versions figées explicitement (<code>peerjs@1.5.4</code>, <code>qrcodejs/1.0.0</code>, <code>html5-qrcode@2.3.8</code>). L'application de scoring et de rotations continue de fonctionner même sans Internet.</td>
+              <td><span class="badge badge-warn">À surveiller</span></td>
+            </tr>
+            <tr>
+              <td><strong>Sécurité physique &amp; Wi-Fi</strong></td>
+              <td>Prise de contrôle d'un appareil laissé déverrouillé ou usurpation d'un code de session connu.</td>
+              <td>Identifiant de session généré aléatoirement (<code>volley-xxxxxx</code>) et possibilité de déconnecter la session à tout moment depuis la modale QR Sync.</td>
+              <td><span class="badge badge-warn">Bonnes pratiques</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>4. Risques résiduels et pistes d'évolution</h2>
+      <ul>
+        <li><strong>Sous-ressources Integrity (SRI) / mode 100% hors-ligne :</strong> pour un niveau de sécurité maximal en compétition officielle, les trois bibliothèques CDN peuvent être embarquées localement ou protégées par attributs <code>integrity="sha384-..."</code> lors d'un déploiement HTTPS dédié.</li>
+        <li><strong>Serveur de signalisation auto-hébergé :</strong> PeerJS utilise par défaut le serveur public de mise en relation. Sur des réseaux de gymnase très restrictifs (4G/NAT symétrique) ou pour une souveraineté complète, une instance PeerJS interne ou un relais TURN dédié peut être configurée.</li>
+        <li><strong>Signature cryptographique :</strong> le checksum SHA-256 garantit que deux arbitres utilisent exactement la même page ; en environnement de championnat, la diffusion du fichier officiel via une URL HTTPS vérifiée (GitHub Pages / site du club) complète cette garantie.</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>5. Recommandations pratiques pour les arbitres</h2>
+      <div class="callout">
+        <ul style="margin:0;">
+          <li>Utilisez toujours le même fichier officiel <code>index.html</code> (ou la même URL HTTPS du club/comité).</li>
+          <li>Dans la fenêtre <strong>QR Sync</strong>, vérifiez que l'empreinte affichée correspond bien à <code>868F-A216-4919</code>.</li>
+          <li>Verrouillez l'écran de votre téléphone/tablette lorsque vous quittez la table de marque ou la chaise.</li>
+          <li>Pour utiliser la caméra sur iOS/Android, accédez à l'application via <strong>HTTPS</strong>.</li>
+          <li>À la fin du match, exportez la feuille (PDF/JSON) si nécessaire, puis utilisez « Nouveau match » sur les appareils partagés.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer>
+      Rapport généré pour <strong>ZedVolleyManager</strong> (fichier compagnon de <code>index.html</code>) — Analyse technique statique et contrôle d'intégrité client-side.
+    </footer>
+  </div>
+</body>
+</html>
