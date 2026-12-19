@@ -2533,8 +2533,8 @@ details.config-panel[open] .config-grid {
 
     <!-- Bandeaux de notification -->
     <div id="slave-banner" class="banner banner-slave hidden" role="status">
-      <div>
-        <strong>Mode Esclave (lecture seule)</strong> — Synchronisé avec l'arbitre maître.
+      <div id="slave-banner-text">
+        <strong>Mode lecture seule</strong> — Un autre arbitre a la main.
       </div>
       <button class="btn btn-sm btn-warning" id="btn-take-control">Prendre la main</button>
     </div>
@@ -4580,6 +4580,7 @@ class SyncManager {
     this.pendingPeers = new Map(); // peerId -> DataConnection (en attente d'approbation maître)
     this.approvedTokens = loadApprovedTokens(); // token -> { peerId, approvedAt }
     this.sessionLocked = false; // bloque tout nouvel inconnu sans jeton valide
+    this.controllerPeerId = null; // quel arbitre a actuellement la main (droit d'écriture)
     this.masterConn = null; // DataConnection (mode slave)
     this.html5QrScanner = null;
     this.isScanning = false;
@@ -4589,6 +4590,35 @@ class SyncManager {
     this.manualDisconnect = false;
     this.reconnectTimer = null;
     this.reconnectAttempts = 0;
+  }
+
+  hasControl() {
+    if (this.role === 'local') return true;
+    if (this.role === 'master') {
+      return !this.controllerPeerId || this.controllerPeerId === this.peerId;
+    }
+    if (this.role === 'slave') {
+      return Boolean(this.peerId && this.controllerPeerId === this.peerId);
+    }
+    return false;
+  }
+
+  broadcastControl() {
+    if (this.role !== 'master') return;
+    const appChecksum = this.callbacks.getChecksum?.() || '';
+    const ctrl = this.controllerPeerId || this.peerId;
+    this.connections.forEach((conn) => {
+      if (conn.open) {
+        try {
+          conn.send({
+            type: 'CONTROL_CHANGED',
+            controllerPeerId: ctrl,
+            appChecksum,
+            schemaVersion: SCHEMA_VERSION,
+          });
+        } catch { /* ignore */ }
+      }
+    });
   }
 
   setSessionLocked(locked) {
@@ -4770,10 +4800,15 @@ class SyncManager {
         this.pendingPeers.delete(conn.peer);
         const wasApproved = this.connections.delete(conn.peer);
         if (this.connections.size === 0) this.stopHeartbeat();
-        this.notifyStatus();
-        if (wasApproved) {
+        // Si l'arbitre qui avait la main se déconnecte, le maître (hub) reprend la main automatiquement
+        if (this.controllerPeerId === conn.peer) {
+          this.controllerPeerId = this.peerId;
+          this.broadcastControl();
+          this.callbacks.onToast?.(`L'arbitre ${conn.peer} s'est déconnecté — le maître reprend la main.`, 'warning');
+        } else if (wasApproved) {
           this.callbacks.onToast?.(`Arbitre déconnecté (${conn.peer})`, 'warning');
         }
+        this.notifyStatus();
       });
 
       conn.on('error', (err) => {
@@ -4788,8 +4823,21 @@ class SyncManager {
   completeApprovedHello(conn, msg, appChecksum) {
     this.pendingPeers.delete(conn.peer);
     this.connections.set(conn.peer, conn);
+    if (!this.controllerPeerId) {
+      this.controllerPeerId = this.peerId;
+    }
     this.notifyStatus();
     this.startHeartbeat();
+
+    // Informer le pair de qui a actuellement la main
+    try {
+      conn.send({
+        type: 'CONTROL_CHANGED',
+        controllerPeerId: this.controllerPeerId,
+        appChecksum,
+        schemaVersion: SCHEMA_VERSION,
+      });
+    } catch { /* ignore */ }
 
     const masterState = this.callbacks.getState();
 
@@ -4941,15 +4989,33 @@ class SyncManager {
     // Toute autre action exige une connexion déjà approuvée
     if (!this.isApprovedConnection(conn)) return;
 
-    if (msg.type === 'REQUEST_TAKEOVER') {
-      // L'esclave demande à devenir maître
-      this.callbacks.onToast?.(`L'arbitre ${conn.peer} a pris la main (mode maître).`, 'warning');
-      const state = this.callbacks.getState();
-      conn.send({ type: 'TAKEOVER_GRANTED', state, appChecksum, schemaVersion: SCHEMA_VERSION });
-      this.role = 'slave';
-      this.masterConn = conn;
-      this.connections.clear();
+    if (msg.type === 'CLAIM_CONTROL') {
+      // L'esclave reste connecté en esclave au hub, mais obtient le droit d'écriture ("la main")
+      this.controllerPeerId = conn.peer;
+      this.broadcastControl();
       this.notifyStatus();
+      this.callbacks.onToast?.(`L'arbitre ${conn.peer} a pris la main (vous passez en lecture seule).`, 'warning');
+      return;
+    }
+
+    if (msg.type === 'SLAVE_STATE_UPDATE') {
+      // Seul l'esclave qui a la main peut envoyer des ordres au hub maître
+      if (this.controllerPeerId !== conn.peer) return;
+      try {
+        const safeState = sanitizeState(msg.state);
+        this.callbacks.onStateReceived?.(safeState);
+        // Le maître (hub) relaie immédiatement la mise à jour à tous les autres esclaves
+        this.broadcastState(safeState, conn.peer);
+      } catch {
+        this.callbacks.onToast?.('Mise à jour reçue invalide (rejetée).', 'danger');
+      }
+      return;
+    }
+
+    if (msg.type === 'SLAVE_PRESET_UPDATE') {
+      if (this.controllerPeerId !== conn.peer) return;
+      this.callbacks.onPresetReceived?.(msg.presetDraft, msg.presetActiveZone);
+      this.broadcastPreset(msg.presetDraft, msg.presetActiveZone, conn.peer);
     }
   }
 
@@ -4960,6 +5026,7 @@ class SyncManager {
     clearSyncSession();
     const id = await this.ensurePeer();
     this.role = 'master';
+    this.controllerPeerId = id;
     this.notifyStatus();
 
     const sharePayload = window.location.protocol === 'file:'
@@ -5118,19 +5185,16 @@ class SyncManager {
           }
         } else if (msg.type === 'PRESET_SYNC') {
           this.callbacks.onPresetReceived?.(msg.presetDraft, msg.presetActiveZone);
-        } else if (msg.type === 'TAKEOVER_GRANTED') {
-          this.role = 'master';
-          this.connections.set(conn.peer, conn);
-          this.masterConn = null;
-          if (msg.state) {
-            try {
-              this.callbacks.onStateReceived?.(sanitizeState(msg.state));
-            } catch {
-              // ignore invalid snapshot
-            }
-          }
+        } else if (msg.type === 'CONTROL_CHANGED') {
+          const prevHadControl = this.hasControl();
+          this.controllerPeerId = String(msg.controllerPeerId || '');
+          const nowHasControl = this.hasControl();
           this.notifyStatus();
-          this.callbacks.onToast?.('Vous êtes désormais l’arbitre maître.', 'success');
+          if (nowHasControl && !prevHadControl) {
+            this.callbacks.onToast?.('Vous avez désormais la main (les autres arbitres sont en lecture seule).', 'success');
+          } else if (!nowHasControl && prevHadControl) {
+            this.callbacks.onToast?.(`L'arbitre ${this.controllerPeerId} a repris la main (passage en lecture seule).`, 'warning');
+          }
         }
       });
 
@@ -5138,6 +5202,7 @@ class SyncManager {
         this.stopHeartbeat();
         if (this.role === 'slave') {
           this.role = 'local';
+          this.controllerPeerId = null;
           this.masterConn = null;
           this.notifyStatus();
           if (!this.manualDisconnect && this.lastMasterId) {
@@ -5155,58 +5220,83 @@ class SyncManager {
     });
   }
 
-  broadcastPreset(presetDraft, presetActiveZone) {
-    if (this.role !== 'master') return;
+  broadcastPreset(presetDraft, presetActiveZone, excludePeerId = null) {
     const appChecksum = this.callbacks.getChecksum?.() || '';
-    this.connections.forEach((conn) => {
-      if (conn.open) {
-        try {
-          conn.send({
-            type: 'PRESET_SYNC',
-            presetDraft,
-            presetActiveZone,
-            appChecksum,
-            schemaVersion: SCHEMA_VERSION,
-          });
-        } catch {
-          // ignore transient error
+    if (this.role === 'master') {
+      this.connections.forEach((conn, peerId) => {
+        if (peerId === excludePeerId) return;
+        if (conn.open) {
+          try {
+            conn.send({
+              type: 'PRESET_SYNC',
+              presetDraft,
+              presetActiveZone,
+              appChecksum,
+              schemaVersion: SCHEMA_VERSION,
+            });
+          } catch { /* ignore */ }
         }
-      }
-    });
+      });
+    } else if (this.role === 'slave' && this.hasControl() && this.masterConn && this.masterConn.open) {
+      try {
+        this.masterConn.send({
+          type: 'SLAVE_PRESET_UPDATE',
+          presetDraft,
+          presetActiveZone,
+          appChecksum,
+          schemaVersion: SCHEMA_VERSION,
+        });
+      } catch { /* ignore */ }
+    }
   }
 
-  broadcastState(state) {
-    if (this.role !== 'master') return;
+  broadcastState(state, excludePeerId = null) {
     const appChecksum = this.callbacks.getChecksum?.() || '';
-    this.connections.forEach((conn) => {
-      if (conn.open) {
-        try {
-          conn.send({ type: 'STATE_SYNC', state, appChecksum, schemaVersion: SCHEMA_VERSION });
-        } catch (err) {
-          console.warn('Envoi sync échoué:', err);
+    if (this.role === 'master') {
+      this.connections.forEach((conn, peerId) => {
+        if (peerId === excludePeerId) return;
+        if (conn.open) {
+          try {
+            conn.send({ type: 'STATE_SYNC', state, appChecksum, schemaVersion: SCHEMA_VERSION });
+          } catch (err) {
+            console.warn('Envoi sync échoué:', err);
+          }
         }
+      });
+    } else if (this.role === 'slave' && this.hasControl() && this.masterConn && this.masterConn.open) {
+      try {
+        this.masterConn.send({
+          type: 'SLAVE_STATE_UPDATE',
+          state,
+          appChecksum,
+          schemaVersion: SCHEMA_VERSION,
+        });
+      } catch (err) {
+        console.warn('Envoi ordre au maître échoué:', err);
       }
-    });
+    }
   }
 
   takeControl() {
-    if (this.role !== 'slave') return;
-    this.manualDisconnect = true;
-    this.lastMasterId = null;
-    this.cancelAutoReconnect();
-    clearSyncSession();
-    if (this.masterConn && this.masterConn.open) {
-      this.masterConn.send({
-        type: 'REQUEST_TAKEOVER',
-        appChecksum: this.callbacks.getChecksum?.() || '',
-        schemaVersion: SCHEMA_VERSION,
-      });
-    } else {
-      // Maître hors ligne : promotion immédiate en local/maître
-      this.role = 'master';
-      this.masterConn = null;
+    if (this.role === 'master') {
+      // Le hub reprend simplement la main et prévient tous les esclaves
+      this.controllerPeerId = this.peerId;
+      this.broadcastControl();
       this.notifyStatus();
-      this.callbacks.onToast?.('Vous avez repris la main en tant que maître.', 'success');
+      this.callbacks.onToast?.('Vous avez repris la main.', 'success');
+      return;
+    }
+    if (this.role === 'slave') {
+      if (this.masterConn && this.masterConn.open) {
+        // L'esclave reste connecté en esclave et demande la main au hub maître
+        this.masterConn.send({
+          type: 'CLAIM_CONTROL',
+          appChecksum: this.callbacks.getChecksum?.() || '',
+          schemaVersion: SCHEMA_VERSION,
+        });
+      } else {
+        this.callbacks.onToast?.('Impossible de prendre la main : connexion au maître interrompue.', 'danger');
+      }
     }
   }
 
@@ -5219,6 +5309,7 @@ class SyncManager {
     clearApprovedTokens();
     this.approvedTokens = {};
     this.sessionLocked = false;
+    this.controllerPeerId = null;
     this.pendingPeers.forEach((conn) => {
       try { conn.close(); } catch { /* ignore */ }
     });
@@ -5351,7 +5442,7 @@ function escapeHtml(str) {
 }
 
 function isSlaveReadOnly() {
-  return syncRole === 'slave';
+  return !sync.hasControl();
 }
 
 function isSetupReadOnly() {
@@ -5456,12 +5547,13 @@ function updateSyncBadge(role, peerId) {
   const dot = badge.querySelector('.status-dot');
   const label = $('#sync-status-label');
   dot.className = 'status-dot';
+  const hasCtrl = sync.hasControl();
   if (role === 'master') {
-    dot.classList.add('dot-master');
-    label.textContent = 'Maître';
+    dot.classList.add(hasCtrl ? 'dot-master' : 'dot-slave');
+    label.textContent = hasCtrl ? 'Maître • Actif' : 'Maître • Lecture';
   } else if (role === 'slave') {
-    dot.classList.add('dot-slave');
-    label.textContent = 'Esclave';
+    dot.classList.add(hasCtrl ? 'dot-master' : 'dot-slave');
+    label.textContent = hasCtrl ? 'Esclave • Actif' : 'Esclave • Lecture';
   } else {
     dot.classList.add('dot-local');
     label.textContent = 'Local';
@@ -5474,7 +5566,21 @@ function updateSyncBadge(role, peerId) {
 
 function renderSlaveBanner() {
   const banner = $('#slave-banner');
-  banner.classList.toggle('hidden', syncRole !== 'slave');
+  const readOnly = !sync.hasControl();
+  banner.classList.toggle('hidden', !readOnly);
+  if (readOnly) {
+    const holder = sync.controllerPeerId || 'le maître';
+    const textEl = $('#slave-banner-text');
+    if (textEl) {
+      textEl.innerHTML = syncRole === 'master'
+        ? `<strong>Mode lecture seule (Hub Maître)</strong> — L'arbitre <code>${escapeHtml(holder)}</code> a actuellement la main.`
+        : `<strong>Mode lecture seule (Esclave)</strong> — L'arbitre <code>${escapeHtml(holder)}</code> a actuellement la main.`;
+    }
+    const btn = $('#btn-take-control');
+    if (btn) {
+      btn.textContent = syncRole === 'master' ? 'Reprendre la main' : 'Prendre la main';
+    }
+  }
 }
 
 // Gestion Undo / Redo + persistance + diffusion sync
