@@ -2799,8 +2799,10 @@ details.config-panel[open] .config-grid {
             <h3>2. Scanner un autre arbitre</h3>
             <p class="muted small">Rejoignez la session d'un autre arbitre ou transférez votre feuille de match.</p>
             <div id="qr-reader" class="qr-reader hidden"></div>
-            <div class="sync-camera-actions">
+            <div class="sync-camera-actions" style="display:flex;flex-direction:column;gap:6px;">
               <button class="btn btn-secondary btn-block" id="btn-toggle-scan">Ouvrir la caméra</button>
+              <button class="btn btn-ghost btn-sm btn-block" id="btn-scan-photo">📸 Scanner via photo (secours mobile)</button>
+              <input type="file" id="input-qr-photo" accept="image/*" capture="environment" class="hidden">
             </div>
             <div class="divider-or">ou saisir l'identifiant</div>
             <div class="sync-manual-row">
@@ -4299,18 +4301,29 @@ function exportRosterJson(state) {
   URL.revokeObjectURL(url);
 }
 
-// Fallback FNV-1a double-largeur si crypto.subtle est indisponible en file://
-function fallbackHashHex(str) {
+// Hash déterministe 100% identique sur file://, http:// et https:// (tous navigateurs)
+function canonicalHashHex(str) {
   let h1 = 0xdeadbeef ^ str.length;
   let h2 = 0x41c6ce57 ^ str.length;
+  let h3 = 0x9e3779b9 ^ str.length;
+  let h4 = 0x85ebca6b ^ str.length;
   for (let i = 0; i < str.length; i++) {
     const ch = str.charCodeAt(i);
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
+    h3 = Math.imul(h3 ^ (ch + i), 2246822507);
+    h4 = Math.imul(h4 ^ (ch ^ i), 3266489909);
   }
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+  h3 = Math.imul(h3 ^ (h3 >>> 16), 2246822507) ^ Math.imul(h4 ^ (h4 >>> 13), 3266489909);
+  h4 = Math.imul(h4 ^ (h4 >>> 16), 2246822507) ^ Math.imul(h3 ^ (h3 >>> 13), 3266489909);
+  return (
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0') +
+    (h3 >>> 0).toString(16).padStart(8, '0') +
+    (h4 >>> 0).toString(16).padStart(8, '0')
+  );
 }
 
 let cachedAppChecksum = null;
@@ -4320,24 +4333,11 @@ async function computeAppChecksum() {
   const scriptEl = document.querySelector('script:not([src])');
   const canonical = [
     `schema:${SCHEMA_VERSION}`,
-    (styleEl ? styleEl.textContent : '').replace(/\r\n/g, '\n'),
-    (scriptEl ? scriptEl.textContent : '').replace(/\r\n/g, '\n'),
+    (styleEl ? styleEl.textContent : '').replace(/\r\n/g, '\n').trim(),
+    (scriptEl ? scriptEl.textContent : '').replace(/\r\n/g, '\n').trim(),
   ].join('\n--\n');
 
-  try {
-    if (window.crypto && window.crypto.subtle && typeof TextEncoder === 'function') {
-      const data = new TextEncoder().encode(canonical);
-      const digest = await window.crypto.subtle.digest('SHA-256', data);
-      const hex = Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      cachedAppChecksum = hex;
-      return hex;
-    }
-  } catch {
-    // Fallback below
-  }
-  cachedAppChecksum = 'fnv-' + fallbackHashHex(canonical);
+  cachedAppChecksum = canonicalHashHex(canonical);
   return cachedAppChecksum;
 }
 
@@ -4421,16 +4421,31 @@ class SyncManager {
         return;
       }
       const id = requestedId || randomShortId();
-      const peer = new window.Peer(id, { debug: 1 });
+      const peer = new window.Peer(id, {
+        debug: 1,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' },
+          ],
+        },
+      });
       this.peer = peer;
 
+      const timer = setTimeout(() => {
+        reject(new Error('Délai dépassé pour joindre le serveur de signalisation PeerJS.'));
+      }, 10000);
+
       peer.on('open', (assignedId) => {
+        clearTimeout(timer);
         this.peerId = assignedId;
         this.setupIncomingHandler(peer);
         resolve(assignedId);
       });
 
       peer.on('error', (err) => {
+        clearTimeout(timer);
         this.callbacks.onToast?.(`Erreur réseau Sync : ${err.type || err.message}`, 'danger');
         reject(err);
       });
@@ -4453,6 +4468,11 @@ class SyncManager {
       });
 
       conn.on('data', (msg) => {
+        if (!this.connections.has(conn.peer)) {
+          if (this.role !== 'master') this.role = 'master';
+          this.connections.set(conn.peer, conn);
+          this.notifyStatus();
+        }
         this.handleMasterIncomingMessage(conn, msg);
       });
 
@@ -4599,8 +4619,18 @@ class SyncManager {
 
     return new Promise((resolve, reject) => {
       let opened = false;
+      const timer = setTimeout(() => {
+        if (!opened) {
+          this.role = 'local';
+          this.masterConn = null;
+          this.notifyStatus();
+          reject(new Error('Connexion au maître expirée (vérifiez l’ID, le réseau 4G/Wi-Fi ou le pare-feu).'));
+        }
+      }, 10000);
+
       conn.on('open', () => {
         opened = true;
+        clearTimeout(timer);
         const localState = this.callbacks.getState();
         conn.send({
           type: 'HELLO',
@@ -4610,6 +4640,7 @@ class SyncManager {
           state: localState,
         });
         this.notifyStatus();
+        this.callbacks.onToast?.(`Connecté au maître (${targetId})…`, 'success');
         resolve(targetId);
       });
 
@@ -4710,23 +4741,55 @@ class SyncManager {
 
   async startQrScanner(readerElementId, onDecoded) {
     if (this.isScanning) return;
+    if (!window.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      throw new Error('Caméra bloquée : utilisez HTTPS (GitHub Pages), le bouton « Scanner via photo », ou saisissez l’identifiant manuellement.');
+    }
+    if (typeof window.Html5Qrcode !== 'function') {
+      throw new Error('Scanner QR indisponible (bibliothèque non chargée).');
+    }
+    await new Promise((r) => requestAnimationFrame(r));
+
+    const scanner = new window.Html5Qrcode(readerElementId);
+    this.html5QrScanner = scanner;
+    this.isScanning = true;
+
+    let cameraConfig = { facingMode: 'environment' };
+    try {
+      const devices = await window.Html5Qrcode.getCameras();
+      if (Array.isArray(devices) && devices.length > 0) {
+        const back = devices.find((d) => /back|rear|environment|arrière|principal/i.test(d.label || ''));
+        cameraConfig = (back || devices[devices.length - 1]).id;
+      }
+    } catch {
+      // Fallback facingMode
+    }
+
+    try {
+      await scanner.start(
+        cameraConfig,
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        async (decodedText) => {
+          await this.stopQrScanner();
+          onDecoded(decodedText);
+        },
+        () => {}
+      );
+    } catch (err) {
+      this.isScanning = false;
+      throw new Error(err?.message || 'Caméra inaccessible (vérifiez l’autorisation caméra du navigateur).');
+    }
+  }
+
+  async scanQrFromFile(readerElementId, file) {
     if (typeof window.Html5Qrcode !== 'function') {
       throw new Error('Scanner QR indisponible (bibliothèque non chargée).');
     }
     const scanner = new window.Html5Qrcode(readerElementId);
-    this.html5QrScanner = scanner;
-    this.isScanning = true;
-    await scanner.start(
-      { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 220, height: 220 } },
-      async (decodedText) => {
-        await this.stopQrScanner();
-        onDecoded(decodedText);
-      },
-      () => {
-        // Ignorer les frames sans QR code
-      }
-    );
+    try {
+      return await scanner.scanFile(file, true);
+    } finally {
+      try { scanner.clear(); } catch { /* ignore */ }
+    }
   }
 
   async stopQrScanner() {
@@ -6894,6 +6957,22 @@ function bindEvents() {
       closeModal('modal-sync');
     } catch (err) {
       showToast(err.message || 'Connexion impossible.', 'danger');
+    }
+  });
+
+  $('#btn-scan-photo').addEventListener('click', () => {
+    $('#input-qr-photo').value = '';
+    $('#input-qr-photo').click();
+  });
+  $('#input-qr-photo').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const decodedText = await sync.scanQrFromFile('qr-reader', file);
+      await sync.connectToMaster(decodedText);
+      closeModal('modal-sync');
+    } catch (err) {
+      showToast(err.message || 'Aucun QR code détecté sur la photo.', 'danger');
     }
   });
 
