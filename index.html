@@ -4333,9 +4333,8 @@ async function computeAppChecksum() {
   const scriptEl = document.querySelector('script:not([src])');
   const canonical = [
     `schema:${SCHEMA_VERSION}`,
-    (styleEl ? styleEl.textContent : '').replace(/\r\n/g, '\n').trim(),
-    (scriptEl ? scriptEl.textContent : '').replace(/\r\n/g, '\n').trim(),
-  ].join('\n--\n');
+    (scriptEl ? scriptEl.textContent : '').replace(/\s+/g, ' ').trim(),
+  ].join('|');
 
   cachedAppChecksum = canonicalHashHex(canonical);
   return cachedAppChecksum;
@@ -4363,6 +4362,39 @@ class SyncManager {
     this.masterConn = null; // DataConnection (mode slave)
     this.html5QrScanner = null;
     this.isScanning = false;
+    this.heartbeatTimer = null;
+  }
+
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      const appChecksum = this.callbacks.getChecksum?.() || '';
+      if (this.role === 'master') {
+        this.connections.forEach((conn, peerId) => {
+          if (conn.open) {
+            try {
+              conn.send({ type: 'PING', appChecksum, schemaVersion: SCHEMA_VERSION, ts: Date.now() });
+            } catch {
+              this.connections.delete(peerId);
+              this.notifyStatus();
+            }
+          }
+        });
+      } else if (this.role === 'slave' && this.masterConn && this.masterConn.open) {
+        try {
+          this.masterConn.send({ type: 'PING', appChecksum, schemaVersion: SCHEMA_VERSION, ts: Date.now() });
+        } catch {
+          // ignore transient send error
+        }
+      }
+    }, 12000);
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   verifyChecksumOrReject(conn, msg) {
@@ -4451,19 +4483,30 @@ class SyncManager {
       });
 
       peer.on('disconnected', () => {
-        this.callbacks.onToast?.('Connexion au serveur de signalisation interrompue.', 'warning');
+        if (this.peer && !this.peer.destroyed) {
+          this.callbacks.onToast?.('Signalisation interrompue — reconnexion…', 'warning');
+          try { this.peer.reconnect(); } catch { /* ignore */ }
+        }
       });
     });
   }
 
   setupIncomingHandler(peer) {
     peer.on('connection', (conn) => {
+      if (this.role !== 'master') {
+        this.role = 'master';
+      }
+      this.connections.set(conn.peer, conn);
+      this.notifyStatus();
+      this.startHeartbeat();
+
       conn.on('open', () => {
         if (this.role !== 'master') {
           this.role = 'master';
         }
         this.connections.set(conn.peer, conn);
         this.notifyStatus();
+        this.startHeartbeat();
         this.callbacks.onToast?.(`Arbitre connecté (${conn.peer})`, 'success');
       });
 
@@ -4478,19 +4521,36 @@ class SyncManager {
 
       conn.on('close', () => {
         this.connections.delete(conn.peer);
+        if (this.connections.size === 0) this.stopHeartbeat();
         this.notifyStatus();
         this.callbacks.onToast?.(`Arbitre déconnecté (${conn.peer})`, 'warning');
       });
 
-      conn.on('error', () => {
+      conn.on('error', (err) => {
         this.connections.delete(conn.peer);
         this.notifyStatus();
+        this.callbacks.onToast?.(`Erreur pair ${conn.peer} : ${err?.type || err?.message || 'inconnue'}`, 'danger');
       });
     });
   }
 
   handleMasterIncomingMessage(conn, msg) {
     if (!msg || !msg.type) return;
+
+    if (msg.type === 'PING') {
+      try {
+        conn.send({
+          type: 'PONG',
+          appChecksum: this.callbacks.getChecksum?.() || '',
+          schemaVersion: SCHEMA_VERSION,
+          ts: msg.ts,
+        });
+      } catch { /* ignore */ }
+      return;
+    }
+    if (msg.type === 'PONG') {
+      return;
+    }
 
     if (msg.type === 'CHECKSUM_MISMATCH') {
       this.callbacks.onToast?.('Synchronisation refusée : fichier HTML différent de celui du pair.', 'danger');
@@ -4631,6 +4691,7 @@ class SyncManager {
       conn.on('open', () => {
         opened = true;
         clearTimeout(timer);
+        this.startHeartbeat();
         const localState = this.callbacks.getState();
         conn.send({
           type: 'HELLO',
@@ -4646,6 +4707,20 @@ class SyncManager {
 
       conn.on('data', (msg) => {
         if (!msg || !msg.type) return;
+        if (msg.type === 'PING') {
+          try {
+            conn.send({
+              type: 'PONG',
+              appChecksum: this.callbacks.getChecksum?.() || '',
+              schemaVersion: SCHEMA_VERSION,
+              ts: msg.ts,
+            });
+          } catch { /* ignore */ }
+          return;
+        }
+        if (msg.type === 'PONG') {
+          return;
+        }
         if (msg.type === 'CHECKSUM_MISMATCH') {
           this.callbacks.onToast?.(
             `Synchronisation refusée par le maître : page HTML incompatible (${formatShortChecksum(msg.appChecksum)}). Utilisez le même fichier index.html.`,
@@ -4680,6 +4755,7 @@ class SyncManager {
       });
 
       conn.on('close', () => {
+        this.stopHeartbeat();
         if (this.role === 'slave') {
           this.role = 'local';
           this.masterConn = null;
@@ -4726,6 +4802,7 @@ class SyncManager {
   }
 
   disconnectAll() {
+    this.stopHeartbeat();
     this.connections.forEach((conn) => {
       try { conn.close(); } catch { /* ignore */ }
     });
@@ -6998,23 +7075,23 @@ function bindEvents() {
 
 // ------------------ INITIALISATION ------------------
 async function init() {
-  applyTheme(loadTheme());
-  bindEvents();
-  switchView(currentView);
-  renderAll();
-
-  // Calcul de l'empreinte d'intégrité de la page pour la synchronisation
+  // Calculer immédiatement l'empreinte avant toute interaction / synchro
   appChecksum = await computeAppChecksum();
   const shortSum = formatShortChecksum(appChecksum);
   const badge = $('#app-checksum-badge');
   if (badge) {
     badge.textContent = shortSum;
-    badge.title = `SHA-256 complet : ${appChecksum}`;
+    badge.title = `Empreinte complète : ${appChecksum}`;
   }
   const footerSum = $('#footer-checksum-short');
   if (footerSum) {
     footerSum.textContent = shortSum;
   }
+
+  applyTheme(loadTheme());
+  bindEvents();
+  switchView(currentView);
+  renderAll();
 
   // Auto-connexion si l'URL contient ?join=volley-xxxx (scan depuis appareil photo natif)
   const params = new URLSearchParams(window.location.search);
