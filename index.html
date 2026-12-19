@@ -2801,8 +2801,9 @@ details.config-panel[open] .config-grid {
             <div id="qr-reader" class="qr-reader hidden"></div>
             <div class="sync-camera-actions" style="display:flex;flex-direction:column;gap:6px;">
               <button class="btn btn-secondary btn-block" id="btn-toggle-scan">Ouvrir la caméra</button>
-              <button class="btn btn-ghost btn-sm btn-block" id="btn-scan-photo">📸 Scanner via photo (secours mobile)</button>
-              <input type="file" id="input-qr-photo" accept="image/*" capture="environment" class="hidden">
+              <label for="input-qr-photo" class="btn btn-ghost btn-sm btn-block" id="btn-scan-photo" style="cursor:pointer;">📸 Scanner via photo (secours Samsung)</label>
+              <input type="file" id="input-qr-photo" accept="image/*" capture="environment" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;">
+              <div id="qr-diagnostic" class="small muted hidden" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elevated);"></div>
             </div>
             <div class="divider-or">ou saisir l'identifiant</div>
             <div class="sync-manual-row">
@@ -2822,7 +2823,13 @@ details.config-panel[open] .config-grid {
         </div>
 
         <div class="sync-peers-panel">
-          <h4>Appareils connectés (<span id="connected-count">0</span>)</h4>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <h4 style="margin:0;">Appareils connectés (<span id="connected-count">0</span>)</h4>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;cursor:pointer;">
+              <input type="checkbox" id="chk-lock-session">
+              <span>🔒 Verrouiller les nouvelles connexions</span>
+            </label>
+          </div>
           <ul id="connected-peers-list" class="peers-list">
             <li class="muted small">Aucun appareil connecté.</li>
           </ul>
@@ -2831,6 +2838,16 @@ details.config-panel[open] .config-grid {
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- MODALE : CONFIRMATION D'IDENTIFICATION D'UN ARBITRE (MAÎTRE) -->
+  <div id="modal-approve-peer" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-approve-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-approve-title">Demande de connexion d'un arbitre</h2>
+      </div>
+      <div class="modal-body" id="modal-approve-body"></div>
     </div>
   </div>
 
@@ -3910,6 +3927,137 @@ function applySanction(state, { teamKey, type, targetKind, targetNumber, note = 
 const KEY_ACTIVE = 'volleyapp_active_match_v1';
 const KEY_ARCHIVE = 'volleyapp_archive_v1';
 const KEY_THEME = 'volleyapp_theme_v1';
+const KEY_SYNC_SESSION = 'zvm_sync_session_v1';
+const KEY_MASTER_TOKENS = 'zvm_master_approved_tokens_v1';
+
+function generateSecureToken() {
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
+function setSessionCookie(name, value, maxAgeSec = 6 * 3600) {
+  try {
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${encodeURIComponent(name)}=${encodeURIComponent(value)}; Max-Age=${maxAgeSec}; Path=/; SameSite=Strict${secure}`;
+  } catch {
+    // ignore (ex: file://)
+  }
+}
+
+function getSessionCookie(name) {
+  try {
+    const prefix = encodeURIComponent(name) + '=';
+    const parts = document.cookie.split(';');
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function clearSessionCookie(name) {
+  try {
+    document.cookie = `${encodeURIComponent(name)}=; Max-Age=0; Path=/; SameSite=Strict`;
+  } catch {
+    // ignore
+  }
+}
+
+function saveSyncSession(masterId, sessionToken = '') {
+  try {
+    if (!masterId) return;
+    const prev = loadSyncSession();
+    const token = sessionToken || prev?.sessionToken || '';
+    const payload = {
+      role: 'slave',
+      masterId: String(masterId).trim(),
+      sessionToken: token,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(KEY_SYNC_SESSION, JSON.stringify(payload));
+    if (token) {
+      setSessionCookie('zvm_slave_token', token);
+      setSessionCookie('zvm_slave_master', payload.masterId);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function loadSyncSession() {
+  try {
+    const raw = localStorage.getItem(KEY_SYNC_SESSION);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.role === 'slave' && parsed.masterId) {
+        if (Date.now() - Number(parsed.savedAt || 0) <= 6 * 3600 * 1000) {
+          if (!parsed.sessionToken) {
+            parsed.sessionToken = getSessionCookie('zvm_slave_token') || '';
+          }
+          return parsed;
+        }
+        localStorage.removeItem(KEY_SYNC_SESSION);
+      }
+    }
+    const cookieMaster = getSessionCookie('zvm_slave_master');
+    const cookieToken = getSessionCookie('zvm_slave_token');
+    if (cookieMaster && cookieToken) {
+      return { role: 'slave', masterId: cookieMaster, sessionToken: cookieToken, savedAt: Date.now() };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function clearSyncSession() {
+  try {
+    localStorage.removeItem(KEY_SYNC_SESSION);
+  } catch {
+    // ignore
+  }
+  clearSessionCookie('zvm_slave_token');
+  clearSessionCookie('zvm_slave_master');
+}
+
+function loadApprovedTokens() {
+  try {
+    const raw = localStorage.getItem(KEY_MASTER_TOKENS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveApprovedTokens(map) {
+  try {
+    localStorage.setItem(KEY_MASTER_TOKENS, JSON.stringify(map));
+    const count = Object.keys(map).length;
+    setSessionCookie('zvm_master_approved_count', String(count));
+  } catch {
+    // ignore
+  }
+}
+
+function clearApprovedTokens() {
+  try {
+    localStorage.removeItem(KEY_MASTER_TOKENS);
+  } catch {
+    // ignore
+  }
+  clearSessionCookie('zvm_master_approved_count');
+}
 
 function saveActiveMatch(state) {
   try {
@@ -4358,11 +4506,55 @@ class SyncManager {
     this.peer = null;
     this.peerId = null;
     this.role = 'local'; // 'local' | 'master' | 'slave'
-    this.connections = new Map(); // peerId -> DataConnection (mode master)
+    this.connections = new Map(); // peerId -> DataConnection (pairs approuvés uniquement)
+    this.pendingPeers = new Map(); // peerId -> DataConnection (en attente d'approbation maître)
+    this.approvedTokens = loadApprovedTokens(); // token -> { peerId, approvedAt }
+    this.sessionLocked = false; // bloque tout nouvel inconnu sans jeton valide
     this.masterConn = null; // DataConnection (mode slave)
     this.html5QrScanner = null;
     this.isScanning = false;
     this.heartbeatTimer = null;
+    this.lastMasterId = null;
+    this.lastSessionToken = '';
+    this.manualDisconnect = false;
+    this.reconnectTimer = null;
+    this.reconnectAttempts = 0;
+  }
+
+  setSessionLocked(locked) {
+    this.sessionLocked = Boolean(locked);
+  }
+
+  isApprovedConnection(conn) {
+    return Boolean(conn && this.connections.has(conn.peer));
+  }
+
+  cancelAutoReconnect() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+  }
+
+  scheduleAutoReconnect() {
+    if (this.manualDisconnect || !this.lastMasterId || this.role === 'master') return;
+    if (this.masterConn && this.masterConn.open) return;
+    if (this.reconnectTimer) return;
+    const delayMs = Math.min(10000, 2500 + this.reconnectAttempts * 1500);
+    this.reconnectAttempts += 1;
+    const targetId = this.lastMasterId;
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (this.manualDisconnect || !this.lastMasterId || this.role === 'master') return;
+      if (this.masterConn && this.masterConn.open) return;
+      try {
+        await this.connectToMaster(targetId, { isReconnect: true });
+      } catch {
+        // Réessayer silencieusement tant que la session n'est pas fermée manuellement
+        this.scheduleAutoReconnect();
+      }
+    }, delayMs);
   }
 
   startHeartbeat() {
@@ -4496,37 +4688,26 @@ class SyncManager {
       if (this.role !== 'master') {
         this.role = 'master';
       }
-      this.connections.set(conn.peer, conn);
+      // En quarantaine tant que non authentifié par jeton ou approuvé manuellement par le maître
+      this.pendingPeers.set(conn.peer, conn);
       this.notifyStatus();
-      this.startHeartbeat();
-
-      conn.on('open', () => {
-        if (this.role !== 'master') {
-          this.role = 'master';
-        }
-        this.connections.set(conn.peer, conn);
-        this.notifyStatus();
-        this.startHeartbeat();
-        this.callbacks.onToast?.(`Arbitre connecté (${conn.peer})`, 'success');
-      });
 
       conn.on('data', (msg) => {
-        if (!this.connections.has(conn.peer)) {
-          if (this.role !== 'master') this.role = 'master';
-          this.connections.set(conn.peer, conn);
-          this.notifyStatus();
-        }
         this.handleMasterIncomingMessage(conn, msg);
       });
 
       conn.on('close', () => {
-        this.connections.delete(conn.peer);
+        this.pendingPeers.delete(conn.peer);
+        const wasApproved = this.connections.delete(conn.peer);
         if (this.connections.size === 0) this.stopHeartbeat();
         this.notifyStatus();
-        this.callbacks.onToast?.(`Arbitre déconnecté (${conn.peer})`, 'warning');
+        if (wasApproved) {
+          this.callbacks.onToast?.(`Arbitre déconnecté (${conn.peer})`, 'warning');
+        }
       });
 
       conn.on('error', (err) => {
+        this.pendingPeers.delete(conn.peer);
         this.connections.delete(conn.peer);
         this.notifyStatus();
         this.callbacks.onToast?.(`Erreur pair ${conn.peer} : ${err?.type || err?.message || 'inconnue'}`, 'danger');
@@ -4534,10 +4715,65 @@ class SyncManager {
     });
   }
 
+  completeApprovedHello(conn, msg, appChecksum) {
+    this.pendingPeers.delete(conn.peer);
+    this.connections.set(conn.peer, conn);
+    this.notifyStatus();
+    this.startHeartbeat();
+
+    const masterState = this.callbacks.getState();
+
+    // Reconnexion automatique authentifiée : resynchro silencieuse SANS conflit côté maître
+    if (msg.isReconnect) {
+      conn.send({ type: 'STATE_SYNC', state: masterState, appChecksum, schemaVersion: SCHEMA_VERSION });
+      const presetPayload = this.callbacks.getPreset?.();
+      if (presetPayload) {
+        conn.send({
+          type: 'PRESET_SYNC',
+          presetDraft: presetPayload.presetDraft,
+          presetActiveZone: presetPayload.presetActiveZone,
+          appChecksum,
+          schemaVersion: SCHEMA_VERSION,
+        });
+      }
+      return;
+    }
+
+    const masterFilled = hasFilledSheet(masterState);
+    let slaveState = null;
+    try {
+      slaveState = msg.state ? sanitizeState(msg.state) : null;
+    } catch {
+      this.callbacks.onToast?.('Données reçues invalides (ignorées).', 'danger');
+      return;
+    }
+    const slaveFilled = Boolean(msg.hasSheet) && hasFilledSheet(slaveState);
+
+    if (!masterFilled && slaveFilled) {
+      this.callbacks.onStateReceived?.(slaveState, 'Feuille reçue de l’arbitre connecté.');
+      this.broadcastState(slaveState);
+    } else if (masterFilled && !slaveFilled) {
+      conn.send({ type: 'STATE_SYNC', state: masterState, appChecksum, schemaVersion: SCHEMA_VERSION });
+    } else if (masterFilled && slaveFilled) {
+      this.callbacks.onConflict?.({
+        peerId: conn.peer,
+        masterState,
+        slaveState,
+        resolve: (chosenState) => {
+          this.callbacks.onStateReceived?.(chosenState, 'Feuille choisie et diffusée aux arbitres.');
+          this.broadcastState(chosenState);
+        },
+      });
+    } else {
+      conn.send({ type: 'STATE_SYNC', state: masterState, appChecksum, schemaVersion: SCHEMA_VERSION });
+    }
+  }
+
   handleMasterIncomingMessage(conn, msg) {
     if (!msg || !msg.type) return;
 
     if (msg.type === 'PING') {
+      if (!this.isApprovedConnection(conn)) return;
       try {
         conn.send({
           type: 'PONG',
@@ -4554,12 +4790,14 @@ class SyncManager {
 
     if (msg.type === 'CHECKSUM_MISMATCH') {
       this.callbacks.onToast?.('Synchronisation refusée : fichier HTML différent de celui du pair.', 'danger');
+      this.pendingPeers.delete(conn.peer);
       this.connections.delete(conn.peer);
       this.notifyStatus();
       return;
     }
 
     if (!this.verifyChecksumOrReject(conn, msg)) {
+      this.pendingPeers.delete(conn.peer);
       this.connections.delete(conn.peer);
       this.notifyStatus();
       return;
@@ -4568,46 +4806,74 @@ class SyncManager {
     const appChecksum = this.callbacks.getChecksum?.() || '';
 
     if (msg.type === 'HELLO') {
-      const masterState = this.callbacks.getState();
-      const masterFilled = hasFilledSheet(masterState);
-      let slaveState = null;
-      try {
-        slaveState = msg.state ? sanitizeState(msg.state) : null;
-      } catch {
-        this.callbacks.onToast?.('Données reçues invalides (ignorées).', 'danger');
+      const providedToken = typeof msg.sessionToken === 'string' ? msg.sessionToken.trim() : '';
+      const isValidToken = Boolean(providedToken && this.approvedTokens[providedToken]);
+
+      if (isValidToken) {
+        // Arbitre déjà identifié par cookie/jeton de session -> accepté immédiatement et silencieusement
+        this.completeApprovedHello(conn, msg, appChecksum);
         return;
       }
-      const slaveFilled = Boolean(msg.hasSheet) && hasFilledSheet(slaveState);
 
-      if (!masterFilled && slaveFilled) {
-        // Le premier qui a rempli transfère automatiquement sa feuille au maître
-        this.callbacks.onStateReceived?.(slaveState, 'Feuille reçue de l’arbitre connecté.');
-        this.broadcastState(slaveState);
-      } else if (masterFilled && !slaveFilled) {
-        // Le maître transfère sa feuille à l'esclave
-        conn.send({ type: 'STATE_SYNC', state: masterState, appChecksum, schemaVersion: SCHEMA_VERSION });
-      } else if (masterFilled && slaveFilled) {
-        // Les deux ont rempli : le maître choisit laquelle conserver
-        this.callbacks.onConflict?.({
-          peerId: conn.peer,
-          masterState,
-          slaveState,
-          resolve: (chosenState) => {
-            this.callbacks.onStateReceived?.(chosenState, 'Feuille choisie et diffusée aux arbitres.');
-            this.broadcastState(chosenState);
-          },
-        });
-      } else {
-        // Aucun des deux n'a rempli : on aligne sur l'état du maître
-        conn.send({ type: 'STATE_SYNC', state: masterState, appChecksum, schemaVersion: SCHEMA_VERSION });
+      // Si la session est verrouillée, rejeter automatiquement tout nouvel inconnu sans jeton valide
+      if (this.sessionLocked) {
+        try {
+          conn.send({
+            type: 'AUTH_REJECTED',
+            reason: 'Session verrouillée par l’arbitre maître.',
+            appChecksum,
+            schemaVersion: SCHEMA_VERSION,
+          });
+        } catch { /* ignore */ }
+        setTimeout(() => { try { conn.close(); } catch { /* ignore */ } }, 150);
+        this.pendingPeers.delete(conn.peer);
+        this.callbacks.onToast?.(`Tentative bloquée (session verrouillée) : ${conn.peer}`, 'warning');
+        return;
       }
+
+      // Première connexion (ou jeton inconnu) -> demander confirmation manuelle au maître
+      this.callbacks.onApprovePeer?.({
+        peerId: conn.peer,
+        approve: () => {
+          const newToken = generateSecureToken();
+          this.approvedTokens[newToken] = { peerId: conn.peer, approvedAt: Date.now() };
+          saveApprovedTokens(this.approvedTokens);
+          try {
+            conn.send({
+              type: 'AUTH_GRANTED',
+              sessionToken: newToken,
+              appChecksum,
+              schemaVersion: SCHEMA_VERSION,
+            });
+          } catch { /* ignore */ }
+          this.callbacks.onToast?.(`Arbitre approuvé (${conn.peer})`, 'success');
+          this.completeApprovedHello(conn, { ...msg, isReconnect: false }, appChecksum);
+        },
+        reject: () => {
+          try {
+            conn.send({
+              type: 'AUTH_REJECTED',
+              reason: 'Connexion refusée par l’arbitre maître.',
+              appChecksum,
+              schemaVersion: SCHEMA_VERSION,
+            });
+          } catch { /* ignore */ }
+          setTimeout(() => { try { conn.close(); } catch { /* ignore */ } }, 150);
+          this.pendingPeers.delete(conn.peer);
+          this.connections.delete(conn.peer);
+          this.notifyStatus();
+          this.callbacks.onToast?.(`Arbitre refusé (${conn.peer})`, 'warning');
+        },
+      });
       return;
     }
+
+    // Toute autre action exige une connexion déjà approuvée
+    if (!this.isApprovedConnection(conn)) return;
 
     if (msg.type === 'REQUEST_TAKEOVER') {
       // L'esclave demande à devenir maître
       this.callbacks.onToast?.(`L'arbitre ${conn.peer} a pris la main (mode maître).`, 'warning');
-      // On informe les autres et on passe en esclave si nécessaire
       const state = this.callbacks.getState();
       conn.send({ type: 'TAKEOVER_GRANTED', state, appChecksum, schemaVersion: SCHEMA_VERSION });
       this.role = 'slave';
@@ -4618,6 +4884,10 @@ class SyncManager {
   }
 
   async hostSession(qrContainerEl) {
+    this.manualDisconnect = true;
+    this.lastMasterId = null;
+    this.cancelAutoReconnect();
+    clearSyncSession();
     const id = await this.ensurePeer();
     this.role = 'master';
     this.notifyStatus();
@@ -4657,11 +4927,15 @@ class SyncManager {
     return trimmed;
   }
 
-  async connectToMaster(rawTarget) {
+  async connectToMaster(rawTarget, { isReconnect = false } = {}) {
     const targetId = this.parseTargetPeerId(rawTarget);
     if (!targetId) {
       throw new Error('Identifiant de session invalide.');
     }
+
+    this.manualDisconnect = false;
+    this.lastMasterId = targetId;
+    this.cancelAutoReconnect();
 
     await this.ensurePeer();
     if (this.peerId === targetId) {
@@ -4685,6 +4959,9 @@ class SyncManager {
           this.role = 'local';
           this.masterConn = null;
           this.notifyStatus();
+          if (isReconnect) {
+            this.scheduleAutoReconnect();
+          }
           reject(new Error(`Connexion WebRTC expirée (ICE: ${iceState}). Essayez de connecter les deux appareils sur le même Wi-Fi / partage de connexion.`));
         }
       }, 20000);
@@ -4692,17 +4969,29 @@ class SyncManager {
       conn.on('open', () => {
         opened = true;
         clearTimeout(timer);
+        this.reconnectAttempts = 0;
+        const saved = loadSyncSession();
+        const storedToken = (saved && saved.masterId === targetId && saved.sessionToken)
+          ? saved.sessionToken
+          : (this.lastSessionToken || '');
         this.startHeartbeat();
         const localState = this.callbacks.getState();
         conn.send({
           type: 'HELLO',
+          isReconnect: Boolean(isReconnect && storedToken),
+          sessionToken: storedToken,
           appChecksum: this.callbacks.getChecksum?.() || '',
           schemaVersion: SCHEMA_VERSION,
-          hasSheet: hasFilledSheet(localState),
-          state: localState,
+          hasSheet: (isReconnect && storedToken) ? false : hasFilledSheet(localState),
+          state: (isReconnect && storedToken) ? null : localState,
         });
         this.notifyStatus();
-        this.callbacks.onToast?.(`Connecté au maître (${targetId})…`, 'success');
+        this.callbacks.onToast?.(
+          (isReconnect && storedToken)
+            ? `Reconnecté automatiquement au maître (${targetId}).`
+            : `En attente de validation par le maître (${targetId})…`,
+          'info'
+        );
         resolve(targetId);
       });
 
@@ -4723,6 +5012,7 @@ class SyncManager {
           return;
         }
         if (msg.type === 'CHECKSUM_MISMATCH') {
+          this.manualDisconnect = true;
           this.callbacks.onToast?.(
             `Synchronisation refusée par le maître : page HTML incompatible (${formatShortChecksum(msg.appChecksum)}). Utilisez le même fichier index.html.`,
             'danger'
@@ -4732,6 +5022,23 @@ class SyncManager {
         }
         if (!this.verifyChecksumOrReject(conn, msg)) return;
 
+        if (msg.type === 'AUTH_GRANTED') {
+          this.lastSessionToken = String(msg.sessionToken || '');
+          saveSyncSession(targetId, this.lastSessionToken);
+          this.callbacks.onToast?.('Identification validée par le maître (session mémorisée).', 'success');
+          return;
+        }
+        if (msg.type === 'AUTH_REJECTED') {
+          this.manualDisconnect = true;
+          this.lastMasterId = null;
+          this.lastSessionToken = '';
+          this.cancelAutoReconnect();
+          clearSyncSession();
+          this.callbacks.onToast?.(msg.reason || 'Connexion refusée par le maître.', 'danger');
+          try { conn.close(); } catch { /* ignore */ }
+          return;
+        }
+
         if (msg.type === 'STATE_SYNC') {
           try {
             const safeState = sanitizeState(msg.state);
@@ -4739,6 +5046,8 @@ class SyncManager {
           } catch {
             this.callbacks.onToast?.('État synchronisé invalide (rejeté).', 'danger');
           }
+        } else if (msg.type === 'PRESET_SYNC') {
+          this.callbacks.onPresetReceived?.(msg.presetDraft, msg.presetActiveZone);
         } else if (msg.type === 'TAKEOVER_GRANTED') {
           this.role = 'master';
           this.connections.set(conn.peer, conn);
@@ -4761,13 +5070,38 @@ class SyncManager {
           this.role = 'local';
           this.masterConn = null;
           this.notifyStatus();
-          this.callbacks.onToast?.('Connexion au maître fermée. Passage en local.', 'warning');
+          if (!this.manualDisconnect && this.lastMasterId) {
+            this.callbacks.onToast?.('Connexion perdue — reconnexion automatique en cours…', 'warning');
+            this.scheduleAutoReconnect();
+          } else {
+            this.callbacks.onToast?.('Connexion au maître fermée. Passage en local.', 'warning');
+          }
         }
       });
 
       conn.on('error', (err) => {
         if (!opened) reject(err);
       });
+    });
+  }
+
+  broadcastPreset(presetDraft, presetActiveZone) {
+    if (this.role !== 'master') return;
+    const appChecksum = this.callbacks.getChecksum?.() || '';
+    this.connections.forEach((conn) => {
+      if (conn.open) {
+        try {
+          conn.send({
+            type: 'PRESET_SYNC',
+            presetDraft,
+            presetActiveZone,
+            appChecksum,
+            schemaVersion: SCHEMA_VERSION,
+          });
+        } catch {
+          // ignore transient error
+        }
+      }
     });
   }
 
@@ -4787,6 +5121,10 @@ class SyncManager {
 
   takeControl() {
     if (this.role !== 'slave') return;
+    this.manualDisconnect = true;
+    this.lastMasterId = null;
+    this.cancelAutoReconnect();
+    clearSyncSession();
     if (this.masterConn && this.masterConn.open) {
       this.masterConn.send({
         type: 'REQUEST_TAKEOVER',
@@ -4803,6 +5141,18 @@ class SyncManager {
   }
 
   disconnectAll() {
+    this.manualDisconnect = true;
+    this.lastMasterId = null;
+    this.lastSessionToken = '';
+    this.cancelAutoReconnect();
+    clearSyncSession();
+    clearApprovedTokens();
+    this.approvedTokens = {};
+    this.sessionLocked = false;
+    this.pendingPeers.forEach((conn) => {
+      try { conn.close(); } catch { /* ignore */ }
+    });
+    this.pendingPeers.clear();
     this.stopHeartbeat();
     this.connections.forEach((conn) => {
       try { conn.close(); } catch { /* ignore */ }
@@ -4820,41 +5170,49 @@ class SyncManager {
   async startQrScanner(readerElementId, onDecoded) {
     if (this.isScanning) return;
     if (!window.isSecureContext || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      throw new Error('Caméra bloquée : utilisez HTTPS (GitHub Pages), le bouton « Scanner via photo », ou saisissez l’identifiant manuellement.');
+      throw new Error(`Caméra bloquée (${window.location.protocol}//) : Android exige HTTPS. Utilisez l’URL GitHub Pages HTTPS ou le bouton « 📸 Scanner via photo ».`);
     }
     if (typeof window.Html5Qrcode !== 'function') {
-      throw new Error('Scanner QR indisponible (bibliothèque non chargée).');
+      throw new Error('Scanner QR indisponible (bibliothèque html5-qrcode non chargée — vérifiez votre connexion Internet).');
     }
-    await new Promise((r) => requestAnimationFrame(r));
 
     const scanner = new window.Html5Qrcode(readerElementId);
     this.html5QrScanner = scanner;
     this.isScanning = true;
 
-    let cameraConfig = { facingMode: 'environment' };
-    try {
-      const devices = await window.Html5Qrcode.getCameras();
-      if (Array.isArray(devices) && devices.length > 0) {
-        const back = devices.find((d) => /back|rear|environment|arrière|principal/i.test(d.label || ''));
-        cameraConfig = (back || devices[devices.length - 1]).id;
-      }
-    } catch {
-      // Fallback facingMode
-    }
+    const config = { fps: 10, qrbox: { width: 220, height: 220 } };
+    const onSuccess = async (decodedText) => {
+      await this.stopQrScanner();
+      onDecoded(decodedText);
+    };
 
     try {
-      await scanner.start(
-        cameraConfig,
-        { fps: 10, qrbox: { width: 220, height: 220 } },
-        async (decodedText) => {
-          await this.stopQrScanner();
-          onDecoded(decodedText);
-        },
-        () => {}
-      );
-    } catch (err) {
-      this.isScanning = false;
-      throw new Error(err?.message || 'Caméra inaccessible (vérifiez l’autorisation caméra du navigateur).');
+      // Appel direct dans le geste utilisateur (indispensable sur Samsung Internet & Chrome Android)
+      await scanner.start({ facingMode: 'environment' }, config, onSuccess, () => {});
+    } catch (firstErr) {
+      // Fallback : énumérer les caméras et choisir l'objectif arrière explicitement
+      try {
+        const devices = await window.Html5Qrcode.getCameras();
+        if (!Array.isArray(devices) || devices.length === 0) {
+          throw firstErr;
+        }
+        const back = devices.find((d) => /back|rear|environment|arrière|principal/i.test(d.label || ''));
+        const camId = (back || devices[devices.length - 1]).id;
+        await scanner.start(camId, config, onSuccess, () => {});
+      } catch (err) {
+        this.isScanning = false;
+        const name = err?.name || firstErr?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          throw new Error('Permission caméra refusée. Autorisez la caméra dans les paramètres du site (icône cadenas / réglages Chrome ou Samsung Internet).');
+        }
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          throw new Error('Aucune caméra détectée sur cet appareil.');
+        }
+        if (name === 'NotReadableError' || name === 'TrackStartError') {
+          throw new Error('La caméra est déjà utilisée par une autre application.');
+        }
+        throw new Error(`Erreur caméra (${name || 'inconnue'}) : ${err?.message || firstErr?.message || 'essayez le bouton Scanner via photo'}.`);
+      }
     }
   }
 
@@ -4950,6 +5308,7 @@ function guardSetupWritable() {
 // Initialisation SyncManager
 const sync = new SyncManager({
   getState: () => state,
+  getPreset: () => ({ presetDraft, presetActiveZone }),
   getChecksum: () => appChecksum,
   onStateReceived: (incomingState, toastMsg) => {
     if (!incomingState) return;
@@ -4973,6 +5332,27 @@ const sync = new SyncManager({
     renderAll();
     if (toastMsg) showToast(toastMsg, 'success');
   },
+  onPresetReceived: (incomingDraft, incomingZone) => {
+    if (!isPlainObject(incomingDraft)) return;
+    ['A', 'B'].forEach((k) => {
+      if (Array.isArray(incomingDraft[k])) {
+        presetDraft[k] = Array.from({ length: 6 }, (_, i) => {
+          const p = incomingDraft[k][i];
+          return {
+            number: sanitizeJersey(p?.number),
+            name: sanitizeText(p?.name, MAX_NAME_LEN),
+          };
+        });
+      }
+    });
+    if (isPlainObject(incomingZone)) {
+      presetActiveZone.A = clampInt(incomingZone.A, 0, 5, 0);
+      presetActiveZone.B = clampInt(incomingZone.B, 0, 5, 0);
+    }
+    if (currentView === 'preset') {
+      renderPresetView();
+    }
+  },
   onRoleChange: (role, peerId) => {
     syncRole = role;
     updateSyncBadge(role, peerId);
@@ -4994,6 +5374,9 @@ const sync = new SyncManager({
   },
   onConflict: ({ peerId, masterState, slaveState, resolve }) => {
     openConflictModal(peerId, masterState, slaveState, resolve);
+  },
+  onApprovePeer: ({ peerId, approve, reject }) => {
+    openApprovePeerModal(peerId, approve, reject);
   },
   onToast: (msg, type) => showToast(msg, type),
 });
@@ -5818,6 +6201,27 @@ function renderArchiveList() {
 }
 
 // ------------------ MODALES MÉTIER ------------------
+function openApprovePeerModal(peerId, approve, reject) {
+  $('#modal-approve-body').innerHTML = `
+    <p style="margin:0;">Un arbitre demande à rejoindre votre session en direct :</p>
+    <div class="peer-code" style="margin:6px 0;font-size:1rem;">${escapeHtml(peerId)}</div>
+    <p class="small muted" style="margin:0;">Si vous acceptez, un <strong>cookie / jeton de session unique</strong> lui sera attribué afin qu'il puisse se reconnecter automatiquement sans nouvelle demande.</p>
+    <div class="header-inline-actions" style="justify-content:flex-end;margin-top:8px;">
+      <button class="btn btn-danger" id="btn-reject-peer">✕ Refuser</button>
+      <button class="btn btn-primary" id="btn-accept-peer">✓ Accepter cet arbitre</button>
+    </div>
+  `;
+  openModal('modal-approve-peer');
+  $('#btn-accept-peer').onclick = () => {
+    closeModal('modal-approve-peer');
+    approve();
+  };
+  $('#btn-reject-peer').onclick = () => {
+    closeModal('modal-approve-peer');
+    reject();
+  };
+}
+
 function openConflictModal(peerId, masterState, slaveState, resolve) {
   const el = $('#conflict-choices');
   el.innerHTML = `
@@ -6803,6 +7207,7 @@ function bindEvents() {
     const zBtn = e.target.closest('[data-preset-zone-team]');
     if (zBtn) {
       presetActiveZone[zBtn.dataset.presetZoneTeam] = Number(zBtn.dataset.presetZoneIdx);
+      sync.broadcastPreset(presetDraft, presetActiveZone);
       renderPresetView();
       return;
     }
@@ -6821,6 +7226,7 @@ function bindEvents() {
       presetDraft[k][z] = { number: num, name };
       // Avance automatique P1 -> P2 -> P3 -> P4 -> P5 -> P6
       presetActiveZone[k] = (z + 1) % 6;
+      sync.broadcastPreset(presetDraft, presetActiveZone);
       renderPresetView();
       return;
     }
@@ -6833,6 +7239,7 @@ function bindEvents() {
         const num = String(p.number || '').trim();
         return (!num || dq.has(num) || inj.has(num)) ? { number: '', name: '' } : { number: num, name: String(p.name || '').trim() };
       });
+      sync.broadcastPreset(presetDraft, presetActiveZone);
       renderPresetView();
       return;
     }
@@ -6841,6 +7248,7 @@ function bindEvents() {
       const k = clearBtn.dataset.presetClear;
       presetDraft[k] = Array.from({ length: 6 }, () => ({ number: '', name: '' }));
       presetActiveZone[k] = 0;
+      sync.broadcastPreset(presetDraft, presetActiveZone);
       renderPresetView();
     }
   });
@@ -7017,12 +7425,15 @@ function bindEvents() {
 
   $('#btn-toggle-scan').addEventListener('click', async () => {
     const readerEl = $('#qr-reader');
+    const diagEl = $('#qr-diagnostic');
     if (sync.isScanning) {
       await sync.stopQrScanner();
       readerEl.classList.add('hidden');
       $('#btn-toggle-scan').textContent = 'Ouvrir la caméra';
       return;
     }
+    diagEl.classList.add('hidden');
+    diagEl.textContent = '';
     readerEl.classList.remove('hidden');
     $('#btn-toggle-scan').textContent = 'Fermer la caméra';
     try {
@@ -7033,31 +7444,36 @@ function bindEvents() {
           await sync.connectToMaster(decodedText);
           closeModal('modal-sync');
         } catch (err) {
+          diagEl.textContent = err.message || 'Connexion échouée.';
+          diagEl.classList.remove('hidden');
           showToast(err.message || 'Connexion échouée.', 'danger');
         }
       });
     } catch (err) {
       readerEl.classList.add('hidden');
       $('#btn-toggle-scan').textContent = 'Ouvrir la caméra';
+      diagEl.textContent = err.message || 'Caméra inaccessible.';
+      diagEl.classList.remove('hidden');
       showToast(err.message || 'Caméra inaccessible.', 'danger');
     }
   });
 
   $('#btn-connect-peer').addEventListener('click', async () => {
+    const diagEl = $('#qr-diagnostic');
     const val = $('#input-target-peer').value;
     try {
       await sync.connectToMaster(val);
       closeModal('modal-sync');
     } catch (err) {
-      showToast(err.message || 'Connexion impossible.', 'danger');
+      const msg = err.message || 'Connexion impossible.';
+      diagEl.textContent = msg;
+      diagEl.classList.remove('hidden');
+      showToast(msg, 'danger');
     }
   });
 
-  $('#btn-scan-photo').addEventListener('click', () => {
-    $('#input-qr-photo').value = '';
-    $('#input-qr-photo').click();
-  });
   $('#input-qr-photo').addEventListener('change', async (e) => {
+    const diagEl = $('#qr-diagnostic');
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -7065,11 +7481,26 @@ function bindEvents() {
       await sync.connectToMaster(decodedText);
       closeModal('modal-sync');
     } catch (err) {
-      showToast(err.message || 'Aucun QR code détecté sur la photo.', 'danger');
+      const msg = err.message || 'Aucun QR code détecté sur la photo.';
+      diagEl.textContent = msg;
+      diagEl.classList.remove('hidden');
+      showToast(msg, 'danger');
     }
+    e.target.value = '';
+  });
+
+  $('#chk-lock-session').addEventListener('change', (e) => {
+    sync.setSessionLocked(e.target.checked);
+    showToast(
+      e.target.checked
+        ? '🔒 Session verrouillée : aucun nouvel inconnu ne peut rejoindre.'
+        : '🔓 Session ouverte aux nouvelles demandes (avec validation).',
+      'info'
+    );
   });
 
   $('#btn-disconnect-sync').addEventListener('click', () => {
+    $('#chk-lock-session').checked = false;
     sync.disconnectAll();
   });
 }
@@ -7107,7 +7538,31 @@ async function init() {
         showToast(`Auto-connexion échouée : ${err.message || err}`, 'danger');
       }
     }, 600);
+  } else {
+    // Reconnexion automatique silencieuse si l'esclave a rafraîchi la page
+    const savedSession = loadSyncSession();
+    if (savedSession && savedSession.masterId) {
+      setTimeout(async () => {
+        try {
+          await sync.connectToMaster(savedSession.masterId, { isReconnect: true });
+        } catch {
+          sync.scheduleAutoReconnect();
+        }
+      }, 600);
+    }
   }
+
+  // Reconnexion immédiate si le téléphone retrouve le réseau ou sort de veille
+  window.addEventListener('online', () => {
+    if (!sync.manualDisconnect && sync.lastMasterId && sync.role !== 'master') {
+      sync.scheduleAutoReconnect();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !sync.manualDisconnect && sync.lastMasterId && sync.role !== 'master') {
+      sync.scheduleAutoReconnect();
+    }
+  });
 }
 
 document.addEventListener('DOMContentLoaded', init);
