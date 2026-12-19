@@ -4431,7 +4431,7 @@ class SyncManager {
     if (this.role === 'master') {
       return Array.from(this.connections.keys());
     }
-    if (this.role === 'slave' && this.masterConn && this.masterConn.open) {
+    if (this.role === 'slave' && this.masterConn && (this.masterConn.open || this.masterConn.peerConnection)) {
       return [this.masterConn.peer];
     }
     return [];
@@ -4672,7 +4672,7 @@ class SyncManager {
       try { this.masterConn.close(); } catch { /* ignore */ }
     }
 
-    const conn = this.peer.connect(targetId, { reliable: true });
+    const conn = this.peer.connect(targetId, { reliable: true, serialization: 'json' });
     this.masterConn = conn;
     this.role = 'slave';
     this.notifyStatus();
@@ -4681,12 +4681,13 @@ class SyncManager {
       let opened = false;
       const timer = setTimeout(() => {
         if (!opened) {
+          const iceState = conn.peerConnection?.iceConnectionState || 'inconnue';
           this.role = 'local';
           this.masterConn = null;
           this.notifyStatus();
-          reject(new Error('Connexion au maître expirée (vérifiez l’ID, le réseau 4G/Wi-Fi ou le pare-feu).'));
+          reject(new Error(`Connexion WebRTC expirée (ICE: ${iceState}). Essayez de connecter les deux appareils sur le même Wi-Fi / partage de connexion.`));
         }
-      }, 10000);
+      }, 20000);
 
       conn.on('open', () => {
         opened = true;
