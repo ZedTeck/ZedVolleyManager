@@ -2391,6 +2391,76 @@ details.config-panel[open] .config-grid {
   #preset-court-wrapper .setup-half-court::after { display: none; }
 }
 
+/* Placement géométrique exact P1–P6 en mode mobile vertical (haut/bas face au filet) */
+@media (max-width: 680px) {
+  .court-left [data-zone="1"] { grid-column: 1; grid-row: 1; }
+  .court-left [data-zone="6"] { grid-column: 2; grid-row: 1; }
+  .court-left [data-zone="5"] { grid-column: 3; grid-row: 1; }
+  .court-left [data-zone="2"] { grid-column: 1; grid-row: 2; }
+  .court-left [data-zone="3"] { grid-column: 2; grid-row: 2; }
+  .court-left [data-zone="4"] { grid-column: 3; grid-row: 2; }
+
+  .court-right [data-zone="4"] { grid-column: 1; grid-row: 1; }
+  .court-right [data-zone="3"] { grid-column: 2; grid-row: 1; }
+  .court-right [data-zone="2"] { grid-column: 3; grid-row: 1; }
+  .court-right [data-zone="5"] { grid-column: 1; grid-row: 2; }
+  .court-right [data-zone="6"] { grid-column: 2; grid-row: 2; }
+  .court-right [data-zone="1"] { grid-column: 3; grid-row: 2; }
+
+  /* Ligne des 3 mètres horizontale en mode vertical mobile */
+  .court-left::after,
+  .court-right::after {
+    display: block !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 50% !important;
+    bottom: auto !important;
+    width: auto !important;
+    height: 0 !important;
+    transform: translateY(-1px) !important;
+    border-left: none !important;
+    border-right: none !important;
+  }
+  [data-theme="dark"] .court-left::after { border-top: 2px dashed rgba(34, 211, 238, 0.72) !important; }
+  [data-theme="dark"] .court-right::after { border-top: 2px dashed rgba(251, 146, 60, 0.72) !important; }
+  [data-theme="light"] .court-left::after { border-top: 2px dashed rgba(2, 132, 199, 0.65) !important; }
+  [data-theme="light"] .court-right::after { border-top: 2px dashed rgba(234, 88, 12, 0.65) !important; }
+}
+
+@media (max-width: 960px) {
+  #preset-side-left [data-zone="1"] { grid-column: 1; grid-row: 1; }
+  #preset-side-left [data-zone="6"] { grid-column: 2; grid-row: 1; }
+  #preset-side-left [data-zone="5"] { grid-column: 3; grid-row: 1; }
+  #preset-side-left [data-zone="2"] { grid-column: 1; grid-row: 2; }
+  #preset-side-left [data-zone="3"] { grid-column: 2; grid-row: 2; }
+  #preset-side-left [data-zone="4"] { grid-column: 3; grid-row: 2; }
+
+  #preset-side-right [data-zone="4"] { grid-column: 1; grid-row: 1; }
+  #preset-side-right [data-zone="3"] { grid-column: 2; grid-row: 1; }
+  #preset-side-right [data-zone="2"] { grid-column: 3; grid-row: 1; }
+  #preset-side-right [data-zone="5"] { grid-column: 1; grid-row: 2; }
+  #preset-side-right [data-zone="6"] { grid-column: 2; grid-row: 2; }
+  #preset-side-right [data-zone="1"] { grid-column: 3; grid-row: 2; }
+
+  #preset-side-left .setup-half-court::after,
+  #preset-side-right .setup-half-court::after {
+    display: block !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 50% !important;
+    bottom: auto !important;
+    width: auto !important;
+    height: 0 !important;
+    transform: translateY(-1px) !important;
+    border-left: none !important;
+    border-right: none !important;
+  }
+  [data-theme="dark"] #preset-side-left .setup-half-court::after { border-top: 2px dashed rgba(34, 211, 238, 0.72) !important; }
+  [data-theme="dark"] #preset-side-right .setup-half-court::after { border-top: 2px dashed rgba(251, 146, 60, 0.72) !important; }
+  [data-theme="light"] #preset-side-left .setup-half-court::after { border-top: 2px dashed rgba(2, 132, 199, 0.65) !important; }
+  [data-theme="light"] #preset-side-right .setup-half-court::after { border-top: 2px dashed rgba(234, 88, 12, 0.65) !important; }
+}
+
 /* Print / PDF Match Sheet */
 @media print {
   body {
@@ -5522,7 +5592,7 @@ function renderPresetHalf(container, teamKey, isLeft) {
       const isTarget = idx === activeIdx;
       const isSrv = isFirstServer && idx === 0;
       return `
-        <button type="button" class="preset-zone-btn ${isTarget ? 'active-target' : ''}" data-preset-zone-team="${teamKey}" data-preset-zone-idx="${idx}" ${dis}>
+        <button type="button" class="preset-zone-btn ${isTarget ? 'active-target' : ''}" data-zone="${idx + 1}" data-preset-zone-team="${teamKey}" data-preset-zone-idx="${idx}" ${dis}>
           <span class="pz-zone">P${idx + 1}${isSrv ? ' • SRV' : ''}</span>
           <span class="pz-num">${p.number ? '#' + escapeHtml(p.number) : '—'}</span>
           <span class="pz-name">${escapeHtml(p.name || (isTarget ? 'Choisir...' : ''))}</span>
@@ -5877,7 +5947,7 @@ function renderCourtHalf(el, teamKey, isLeft) {
         : '';
 
       return `
-        <div class="${classes.join(' ')}">
+        <div class="${classes.join(' ')}" data-zone="${zoneNum}">
           <div class="slot-top">
             <span>P${zoneNum}</span>
             <span class="slot-badges">${badges.join('')}</span>

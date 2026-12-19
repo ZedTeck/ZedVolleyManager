@@ -260,6 +260,12 @@
               <td><span class="badge badge-warn">À surveiller</span></td>
             </tr>
             <tr>
+              <td><strong>Matchs multiples en parallèle</strong></td>
+              <td>Interférence ou mélange de scores lorsque plusieurs terrains arbitrent simultanément dans le même gymnase ou tournoi.</td>
+              <td>Chaque session maître génère un identifiant aléatoire indépendant (<code>volley-xxxxxx</code>), établit ses propres canaux WebRTC P2P chiffrés, exige une <strong>approbation manuelle</strong> du maître à la première connexion, délivre un <strong>jeton secret 128 bits</strong> (cookie de session <code>SameSite=Strict</code>) et permet de <strong>verrouiller la session (🔒)</strong>. Isolation totale entre matchs parallèles.</td>
+              <td><span class="badge badge-ok">Protégé</span></td>
+            </tr>
+            <tr>
               <td><strong>Sécurité physique &amp; Wi-Fi</strong></td>
               <td>Prise de contrôle d'un appareil laissé déverrouillé ou usurpation d'un code de session connu.</td>
               <td>Identifiant de session généré aléatoirement (<code>volley-xxxxxx</code>) et possibilité de déconnecter la session à tout moment depuis la modale QR Sync.</td>
