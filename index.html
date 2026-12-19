@@ -4875,12 +4875,22 @@ const sync = new SyncManager({
   getChecksum: () => appChecksum,
   onStateReceived: (incomingState, toastMsg) => {
     if (!incomingState) return;
+    const prevStarted = state.started;
+    const prevSet = state.currentSet;
     state = clone(incomingState);
     undoStack = [];
     redoStack = [];
     saveActiveMatch(state);
     if (state.started && currentView === 'setup') {
       switchView('match');
+    } else if (!state.started && prevStarted && currentView === 'match') {
+      switchView('setup');
+    } else if (state.started && state.currentSet > prevSet) {
+      pendingNewSet = true;
+      syncPresetDraftFromState();
+      switchView('preset');
+    } else if (currentView === 'preset') {
+      syncPresetDraftFromState();
     }
     renderAll();
     if (toastMsg) showToast(toastMsg, 'success');
@@ -6515,6 +6525,7 @@ function bindEvents() {
       state.teams[t.dataset.captainTeam].captainNumber = t.value;
       state.updatedAt = Date.now();
       saveActiveMatch(state);
+      sync.broadcastState(state);
       renderTeamSetup(t.dataset.captainTeam);
     }
   });
@@ -6526,6 +6537,7 @@ function bindEvents() {
       state.teams[t.dataset.teamMeta][t.dataset.metaField] = t.value;
       state.updatedAt = Date.now();
       saveActiveMatch(state);
+      sync.broadcastState(state);
       renderConfigForm();
       const leftKey = state.config.leftTeam || state.leftTeam || 'A';
       const rightKey = leftKey === 'A' ? 'B' : 'A';
@@ -6542,6 +6554,7 @@ function bindEvents() {
       state.teams[t.dataset.team][t.dataset.group][idx][t.dataset.field] = t.value;
       state.updatedAt = Date.now();
       saveActiveMatch(state);
+      sync.broadcastState(state);
       // Rafraîchir uniquement l'alerte doublon sans perdre le focus
       const card = $(`[data-team-key="${t.dataset.team}"]`);
       if (!card) return;
@@ -6598,6 +6611,7 @@ function bindEvents() {
       team[group].push({ number: '', name: '' });
       state.updatedAt = Date.now();
       saveActiveMatch(state);
+      sync.broadcastState(state);
       renderTeamSetup(addBtn.dataset.addTeam);
       return;
     }
@@ -6608,6 +6622,7 @@ function bindEvents() {
       team[remBtn.dataset.removeGroup].splice(Number(remBtn.dataset.removeIndex), 1);
       state.updatedAt = Date.now();
       saveActiveMatch(state);
+      sync.broadcastState(state);
       renderTeamSetup(remBtn.dataset.removeTeam);
     }
   });
