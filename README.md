@@ -17,6 +17,8 @@ Son objectif principal est de permettre au **1er arbitre**, au **2e arbitre** et
 - **Plusieurs matchs en parallèle dans le même gymnase** : chaque terrain dispose de sa **propre session isolée et chiffrée**. Vous pouvez arbitrer **plusieurs rencontres simultanément** lors d'un tournoi sans aucune interférence.
 - **Partage facile des équipes (`.zteam`)** : préparez une fiche d'équipe une seule fois et **partagez-la entre arbitres** pour la réutiliser d'un match à l'autre.
 
+> **💡 Conseil avisé pour le jour de match :** placez de préférence l'appareil **Maître (Hub)** sur la **table de marque** (tablette ou ordinateur fixe, idéalement branché sur secteur). C'est l'appareil le plus stable qui héberge la session : le **1er arbitre** et le **2e arbitre** s'y connectent en **Esclaves** et peuvent **prendre ou rendre la main** à tout moment sans jamais interrompre la synchronisation !
+
 ---
 
 ## Ce que ZedVolleyManager fait pour vous pendant le match
@@ -35,6 +37,7 @@ Son objectif principal est de permettre au **1er arbitre**, au **2e arbitre** et
 - **Rien à installer** : ouvrez simplement le lien web sur **mobile, tablette ou ordinateur** : https://zedteck.github.io/ZedVolleyManager/
 - **Aucun compte, aucun mot de passe, aucune publicité** : vos données restent **exclusivement sur votre appareil**.
 - **Lisibilité pensée pour le gymnase** : gros chiffres lisibles à distance, **thème sombre OLED haute lisibilité** ou **thème clair** pour les salles très lumineuses.
+- **Écran maintenu allumé automatiquement (`🔆`)** : l'application utilise l'API **Screen Wake Lock** (en **HTTPS**) pour **empêcher le téléphone ou la tablette de se mettre en veille** pendant le match (désactivable d'un clic sur l'icône `🔆` / `💤` en haut à droite pour économiser la batterie). Couplé au **thème OLED noir pur**, la consommation reste minimale.
 
 ---
 

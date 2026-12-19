@@ -274,6 +274,12 @@ html, body {
   cursor: not-allowed;
 }
 
+.icon-btn.wakelock-on {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+
 /* Banners */
 .banner {
   margin-top: 10px;
@@ -2523,6 +2529,7 @@ details.config-panel[open] .config-grid {
       <div class="topbar-actions">
         <button class="icon-btn" id="btn-undo-top" title="Annuler (Ctrl+Z)" aria-label="Annuler" disabled>↩</button>
         <button class="icon-btn" id="btn-redo-top" title="Rétablir (Ctrl+Y)" aria-label="Rétablir" disabled>↪</button>
+        <button class="icon-btn" id="btn-wakelock-toggle" title="Empêcher la mise en veille de l'écran" aria-label="Maintien écran allumé">🔆</button>
         <button class="icon-btn" id="btn-theme-toggle" title="Basculer thème clair / sombre" aria-label="Changer le thème">☀️</button>
         <button class="btn btn-sync" id="btn-open-sync" title="Synchronisation QR Code">
           <span aria-hidden="true">⊞</span>
@@ -5790,6 +5797,59 @@ function openIncompleteTeamModal(teamKey) {
   openModal('modal-incomplete');
 }
 
+// ------------------ MAINTIEN ÉCRAN ALLUMÉ (SCREEN WAKE LOCK) ------------------
+const KEY_WAKELOCK = 'zvm_wakelock_v1';
+let wakeLockEnabled = (() => {
+  try {
+    const v = localStorage.getItem(KEY_WAKELOCK);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+})();
+let wakeLockSentinel = null;
+
+function updateWakeLockButton() {
+  const btn = $('#btn-wakelock-toggle');
+  if (!btn) return;
+  const active = Boolean(wakeLockEnabled && wakeLockSentinel);
+  btn.classList.toggle('wakelock-on', wakeLockEnabled);
+  btn.textContent = wakeLockEnabled ? '🔆' : '💤';
+  btn.title = wakeLockEnabled
+    ? (active ? 'Écran maintenu allumé (actif) — cliquer pour autoriser la veille' : 'Maintien écran allumé (activé au prochain clic / HTTPS requis)')
+    : 'Mise en veille normale — cliquer pour garder l’écran allumé';
+}
+
+async function acquireWakeLock(silent = true) {
+  if (!wakeLockEnabled) return;
+  if (!('wakeLock' in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+    if (!silent) showToast('Maintien écran non supporté par ce navigateur (HTTPS requis).', 'warning');
+    updateWakeLockButton();
+    return;
+  }
+  try {
+    if (wakeLockSentinel) return;
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+      updateWakeLockButton();
+    });
+    updateWakeLockButton();
+  } catch {
+    wakeLockSentinel = null;
+    updateWakeLockButton();
+    if (!silent) showToast('Impossible de verrouiller la veille (mode économie d’énergie ou non HTTPS).', 'warning');
+  }
+}
+
+async function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    try { await wakeLockSentinel.release(); } catch { /* ignore */ }
+    wakeLockSentinel = null;
+  }
+  updateWakeLockButton();
+}
+
 // Thème clair / sombre
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
@@ -7046,6 +7106,19 @@ function bindEvents() {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
+  // Maintien écran allumé (Wake Lock)
+  $('#btn-wakelock-toggle').addEventListener('click', async () => {
+    wakeLockEnabled = !wakeLockEnabled;
+    try { localStorage.setItem(KEY_WAKELOCK, wakeLockEnabled ? '1' : '0'); } catch { /* ignore */ }
+    if (wakeLockEnabled) {
+      await acquireWakeLock(false);
+      showToast('Écran maintenu allumé (veille désactivée).', 'success');
+    } else {
+      await releaseWakeLock();
+      showToast('Mise en veille normale réactivée.', 'info');
+    }
+  });
+
   // Thème
   $('#btn-theme-toggle').addEventListener('click', () => {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
@@ -7735,10 +7808,24 @@ async function init() {
     }
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !sync.manualDisconnect && sync.lastMasterId && sync.role !== 'master') {
-      sync.scheduleAutoReconnect();
+    if (document.visibilityState === 'visible') {
+      if (wakeLockEnabled) acquireWakeLock(true);
+      if (!sync.manualDisconnect && sync.lastMasterId && sync.role !== 'master') {
+        sync.scheduleAutoReconnect();
+      }
     }
   });
+
+  // Activer le maintien écran au démarrage et au premier geste utilisateur
+  updateWakeLockButton();
+  if (wakeLockEnabled) {
+    acquireWakeLock(true);
+    const unlockOnce = () => {
+      if (wakeLockEnabled && !wakeLockSentinel) acquireWakeLock(true);
+      window.removeEventListener('pointerdown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);
